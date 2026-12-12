@@ -72,26 +72,53 @@
       });
   }
 
+  var signingIn = false;
   function login(code) {
+    if (signingIn) return;
+    signingIn = true;
     S.loginErr = '';
-    api({ action: 'login', code: code }).then(function (j) {
+    var pin = document.getElementById('pin');
+    var btn = app.querySelector('[data-act="login"]');
+    pin.blur();
+    pin.disabled = btn.disabled = true;
+    btn.textContent = 'Проверяю код…';
+    var hint = 'Откройте ссылку в Safari или Chrome и попробуйте другую сеть (Wi-Fi или мобильную).';
+    var timer;
+    var deadline = new Promise(function (_, reject) {
+      timer = setTimeout(function () { reject(new Error('Сервер не ответил за 25 секунд. ' + hint)); }, 25000);
+    });
+    var request = Promise.resolve().then(function () {
+      return api({ action: 'login', code: code });
+    });
+    return Promise.race([request, deadline]).then(function (j) {
+      if (!j || !j.session || !j.user) throw new Error('Не удалось получить ответ. ' + hint);
+      clearTimeout(timer);
+      signingIn = false;
       S.session = j.session; S.user = j.user; store({ session: j.session, user: j.user });
       S.open = null; resetCard(); loadData();
     }).catch(function (e) {
-      S.loginErr = e.status === 401 ? 'Неверный код' : (e.message || 'Нет связи с сервером');
-      render(); var p = document.getElementById('pin'); if (p) { p.focus(); p.select(); }
+      clearTimeout(timer);
+      signingIn = false;
+      S.loginErr = e.status === 401 ? 'Неверный код' :
+        (/^Сервер не ответил\.|fetch/i.test(e.message) ? 'Нет связи с сервером. ' + hint : (e.message || hint));
+      render();
     });
   }
 
-  function logout() { store(null); S.session = null; S.user = null; S.data = null; S.open = null; resetCard(); render(); }
+  function logout() { S.uList = null; S.screen = 'main'; store(null); S.session = null; S.user = null; S.data = null; S.open = null; resetCard(); render(); }
 
   function loadData() {
     S.loading = true; S.error = ''; render();
-    api({ action: 'data', session: S.session }).then(function (j) {
-      S.loading = false; S.user = j.user; S.data = j; store({ session: S.session, user: j.user }); render();
+    var requestedSession = S.session;
+    api({ action: 'data', session: requestedSession }).then(function (j) {
+      if (requestedSession !== S.session) return;
+      S.loading = false; S.user = j.user; S.data = j; if (!j.groups[S.grp]) S.grp = Object.keys(j.groups)[0]; store({ session: S.session, user: j.user }); render();
     }).catch(function (e) {
+      if (requestedSession !== S.session) return;
       S.loading = false;
-      if (e.status === 401) { store(null); S.session = null; S.user = null; S.loginErr = 'Нужно войти заново'; }
+      if (e.status === 401) { S.data = null; S.screen = 'main'; S.uList = null; store(null); S.session = null; S.user = null; S.loginErr = 'Нужно войти заново'; }
+      else if (/МойСклад ответил 401|Неправильный или просроченный ключ доступа/i.test(e.message))
+        S.error = 'МойСклад отклонил ключ доступа. Владельцу нужно обновить MS_TOKEN в функции Яндекса и нажать «Повторить».';
       else S.error = e.message || 'Нет связи с сервером';
       render();
     });
@@ -180,12 +207,12 @@
       '<span class="who" title="' + R[0] + '" style="background:' + R[2] + ';color:' + R[3] + '">' + ic(R[1], 16) + '<span>' + esc(S.user.name) + '</span></span>' +
       '<span class="grow"></span>' +
       '<button class="iconbtn" data-act="reload" aria-label="Обновить" title="Обновить">' + ic('refresh', 20).replace('class="ic"', 'class="ic' + (S.loading ? ' spin' : '') + '"') + '</button></div>';
-    if (S.screen === 'users') return h + viewUsers();
+    if (S.screen === 'users' && S.user.role === 'owner') return h + viewUsers();
     if (DEMO) h += '<div class="note" style="background:#FAEEDA;color:#633806;margin-bottom:10px">' + (LOCAL ? 'Проверка: данные из МоегоСклада на момент выгрузки' : 'Демо-режим: данные примерные') + '</div>';
     if (S.error) h += '<div class="note" style="background:var(--red-bg);color:var(--red);margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:8px"><span>' + esc(S.error) + '</span><button class="btn" data-act="reload" style="height:36px">Повторить</button></div>';
     h += '<label class="label" for="grp">Группа контрагентов</label>' +
       '<select id="grp" class="field">' +
-      ['clients', 'factories', 'cargo'].map(function (k) { return '<option value="' + k + '"' + (S.grp === k ? ' selected' : '') + '>' + ({ clients: 'Клиенты', factories: 'Фабрики', cargo: 'Карго' })[k] + '</option>'; }).join('') +
+      Object.keys(S.data ? S.data.groups : {}).map(function (k) { return '<option value="' + k + '"' + (S.grp === k ? ' selected' : '') + '>' + ({ clients: 'Клиенты', factories: 'Фабрики', cargo: 'Карго' })[k] + '</option>'; }).join('') +
       '</select>';
     if (!S.data) return h + '<div class="foot" style="padding:40px 0">' + (S.loading ? 'Загружаю данные…' : '') + '</div>';
     h += '<div id="sum">' + viewSum() + '</div>' +
@@ -366,12 +393,12 @@
   function devWord(n) { return plural(n, ['устройство', 'устройства', 'устройств']); }
 
   function viewUsers() {
-    var h = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div><div style="font-size:18px;font-weight:600">Пользователи и коды</div><div class="small">Видите и меняете только вы</div></div>' +
+    var h = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div><div style="font-size:18px;font-weight:600">Пользователи и коды</div><div class="small">Новые коды — от 6 до 12 цифр. Оставьте поле пустым, чтобы сохранить прежний код.</div></div>' +
       '<button class="iconbtn" data-act="uclose" aria-label="Закрыть" style="color:var(--sub)">' + ic('x', 20) + '</button></div>';
     if (S.uLoading && !S.uList) return h + '<div class="foot" style="padding:30px 0">Загружаю…</div>';
     if (!S.uList) return h + '<div class="note" style="background:var(--red-bg);color:var(--red)">' + esc(S.uMsg || 'Не удалось загрузить') + '</div>';
     if (S.uRo) h += '<div class="note" style="background:#FAEEDA;color:#633806;margin-bottom:10px">Хранилище не подключено, поэтому здесь только просмотр. Коды меняются в настройках функции в Яндекс Облаке (шаг 4 в инструкции).</div>';
-    var dis = S.uRo ? ' disabled' : '';
+    var dis = S.uRo || S.uLoading ? ' disabled' : '';
     h += '<div class="list">';
     S.uList.forEach(function (u, i) {
       var R = ROLE[u.role] || ROLE.view, own = u.role === 'owner', devs = u.devices || [];
@@ -383,10 +410,18 @@
         '<span class="small" style="color:' + (online ? 'var(--green)' : 'var(--sub)') + '">' + (online ? 'в сети · ' : '') + devs.length + ' ' + devWord(devs.length) + '</span></span>' +
         (own || S.uRo ? '' : '<button class="iconbtn" data-act="udel" data-i="' + i + '" aria-label="Удалить пользователя" style="width:40px;height:40px;color:var(--red);border-color:#EBB9B9">' + ic('trash', 18) + '</button>') + '</div>' +
         '<div class="grid2"><label class="label">Имя<input class="field" data-uf="name" data-i="' + i + '" type="text" value="' + esc(u.name) + '" style="height:40px;margin-top:2px"' + dis + '></label>' +
-        '<label class="label">Код<span style="display:flex;gap:4px;margin-top:2px"><input class="field mono" data-uf="code" data-i="' + i + '" type="' + (u._show ? 'text' : 'password') + '" inputmode="numeric" autocomplete="off" maxlength="12" value="' + esc(u.code) + '" style="height:40px;min-width:0"' + dis + '>' +
+        '<label class="label">Новый код<span style="display:flex;gap:4px;margin-top:2px"><input class="field mono" data-uf="code" data-i="' + i + '" type="' + (u._show ? 'text' : 'password') + '" inputmode="numeric" autocomplete="new-password" placeholder="' + (u.id ? 'Без изменений' : '6–12 цифр') + '" maxlength="12" value="' + esc(u.code) + '" style="height:40px;min-width:0"' + dis + '>' +
         '<button class="iconbtn" data-act="ushow" data-i="' + i + '" aria-label="' + (u._show ? 'Скрыть код' : 'Показать код') + '" style="width:40px;height:40px">' + ic(u._show ? 'eye-off' : 'eye', 18) + '</button></span></label></div>';
       if (!own) h += '<label class="label" style="margin-top:8px">Доступ<select class="field" data-uf="role" data-i="' + i + '" style="height:40px;margin-top:2px"' + dis + '>' +
         ROLE_SEL.map(function (r) { return '<option value="' + r[0] + '"' + (u.role === r[0] ? ' selected' : '') + '>' + r[1] + '</option>'; }).join('') + '</select></label>';
+      if (!own && !S.uRo) {
+        h += '<fieldset style="margin:12px 0 0;border:1px solid var(--sep);border-radius:12px;padding:8px 12px"><legend class="label">Видимые группы</legend>';
+        ['clients','factories','cargo'].forEach(function(k) {
+          h += '<label style="display:flex;align-items:center;gap:10px;min-height:40px"><input type="checkbox" style="width:20px;height:20px;accent-color:#16775d" data-group="'+k+'" data-i="'+i+'"'+(u.groups.indexOf(k)>=0?' checked':'')+'>'+({clients:'Клиенты',factories:'Фабрики',cargo:'Карго'})[k]+'</label>';
+        });
+        h += '</fieldset><label style="display:flex;align-items:center;gap:10px;min-height:44px;color:var(--red)"><input type="checkbox" style="width:20px;height:20px" data-block="1" data-i="'+i+'"'+(u.blocked?' checked':'')+'>Заблокировать вход</label>';
+        h += '<div class="small">Смена прав или блокировка завершит сеансы на всех устройствах после сохранения.</div>';
+      }
       if (u._orig !== undefined && u.code !== u._orig && devs.length) h += '<div class="note" style="margin-top:8px;background:#FAEEDA;color:#633806;font-size:12px">После сохранения ' + (own ? 'другие ваши устройства выйдут' : esc(u.name || 'человек') + ' выйдет на всех устройствах') + ' и войдёт уже с новым кодом.</div>';
       h += '<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--sep)"><div class="h3" style="margin-bottom:4px">Устройства</div>';
       if (!devs.length) h += '<div class="small" style="padding:6px 0">' + (u.id ? 'Нигде не вошёл' : 'Появятся после первого входа') + '</div>';
@@ -408,18 +443,20 @@
     return h;
   }
   function setUsers(j) {
-    S.uRo = !!j.ro;
-    S.uList = (j.users || []).map(function (u) { var x = {}; for (var k in u) x[k] = u[k]; x._orig = u.code; x._show = false; return x; });
+    S.revision = j.revision; S.uRo = !!j.ro || (!DEMO && !j.revision);
+    S.uList = (j.users || []).map(function (u) { var x = {}; for (var k in u) x[k] = u[k]; x.code = DEMO ? u.code : ''; x.groups = u.groups || ['clients','factories','cargo']; x._orig = x.code; x._show = false; return x; });
   }
   function usersCall(body, okMsg) {
     S.uLoading = true; S.uMsg = ''; render();
     body.session = S.session;
     api(body).then(function (j) {
-      S.uLoading = false; setUsers(j);
+      if (body.session !== S.session) { S.uLoading = false; return; }
+      S.uLoading = false; setUsers(j); if (j.session && S.uList) S.user.name = S.uList.filter(function(u){return u.role === 'owner';})[0].name;
       if (j.session) { S.session = j.session; store({ session: S.session, user: S.user }); }
       S.uMsg = okMsg || ''; S.uMsgOk = true; render();
     }).catch(function (e) {
       S.uLoading = false;
+      if (body.session !== S.session) return;
       if (e.status === 401) { logout(); S.loginErr = 'Нужно войти заново'; render(); return; }
       S.uMsg = e.message || 'Ошибка'; S.uMsgOk = false; render();
     });
@@ -430,8 +467,10 @@
       if (err) return;
       var c = String(u.code || '').trim();
       if (!String(u.name || '').trim()) err = 'Введите имя у каждого пользователя';
-      else if (!/^\d{4,12}$/.test(c)) err = (u.name || 'Код') + ': код должен быть из 4–12 цифр';
-      else if (seen[c]) err = 'Код ' + (u.name || '') + ' совпадает с кодом «' + seen[c] + '»';
+      else if (!u.groups.length) err = 'Выберите хотя бы одну группу для ' + u.name;
+      else if (!c && u.id) return;
+      else if (!(DEMO ? /^[0-9]{4,12}$/ : /^[0-9]{6,12}$/).test(c)) err = 'Введите новый код из 6–12 цифр';
+      else if (seen[c]) err = 'У каждого пользователя должен быть свой код';
       seen[c] = u.name;
     });
     return err;
@@ -455,15 +494,16 @@
   app.addEventListener('click', function (ev) {
     var b = ev.target.closest('[data-act]'); if (!b) return;
     var a = b.getAttribute('data-act');
+    if (S.uLoading && S.screen === 'users') return;
     if (a === 'login') { var v = (document.getElementById('pin').value || '').trim(); if (!v) { S.loginErr = 'Введите код'; render(); return; } login(v); return; }
     if (a === 'logout') { S.screen = 'main'; logout(); return; }
-    if (a === 'users') { if (S.screen === 'users') { S.screen = 'main'; render(); return; } S.screen = 'users'; S.uList = null; usersCall({ action: 'users' }); return; }
-    if (a === 'uclose' || a === 'ucancel') { S.screen = 'main'; S.uMsg = ''; render(); return; }
+    if (a === 'users' && S.user.role === 'owner') { if (S.screen === 'users') { S.screen = 'main'; render(); return; } S.screen = 'users'; S.uList = null; usersCall({ action: 'users' }); return; }
+    if (a === 'uclose' || a === 'ucancel') { S.uList = null; S.screen = 'main'; S.uMsg = ''; render(); return; }
     if (a === 'ushow') { var u1 = S.uList[+b.getAttribute('data-i')]; u1._show = !u1._show; render(); return; }
     if (a === 'udel') { var di = +b.getAttribute('data-i'), du = S.uList[di]; S.uList.splice(di, 1); S.uMsg = (du.name || 'Пользователь') + ' будет удалён после «Сохранить»'; S.uMsgOk = false; render(); return; }
-    if (a === 'uadd') { S.uList.push({ name: '', code: '', role: 'view', devices: [], _show: true }); S.uMsg = ''; render(); var ins = app.querySelectorAll('input[data-uf="name"]'); if (ins.length) ins[ins.length - 1].focus(); return; }
+    if (a === 'uadd') { S.uList.push({ name: '', code: '', role: 'view', groups:['clients'], blocked:false, devices: [], _show: false }); S.uMsg = ''; render(); var ins = app.querySelectorAll('input[data-uf="name"]'); if (ins.length) ins[ins.length - 1].focus(); return; }
     if (a === 'usave') { var ve = validateUsers(); if (ve) { S.uMsg = ve; S.uMsgOk = false; render(); return; }
-      usersCall({ action: 'saveUsers', users: S.uList.map(function (u) { return { id: u.id, name: String(u.name).trim(), code: String(u.code).trim(), role: u.role }; }) }, 'Сохранено. Новые коды работают со следующего входа.'); return; }
+      usersCall({ action: 'saveUsers', revision:S.revision, users: S.uList.map(function (u) { return { id: u.id, name: String(u.name).trim(), code: String(u.code || '').trim(), role: u.role, groups:u.groups, blocked:!!u.blocked }; }) }, 'Сохранено. Новые коды работают со следующего входа.'); return; }
     if (a === 'ukick') { usersCall({ action: 'kick', userId: b.getAttribute('data-u'), deviceId: b.getAttribute('data-d') }, 'Готово: на этом устройстве выполнен выход'); return; }
     if (a === 'ukickall') { usersCall({ action: 'kick', userId: b.getAttribute('data-u'), all: true }, 'Готово: выход на всех устройствах'); return; }
     if (a === 'reload') { loadData(); return; }
@@ -497,6 +537,13 @@
     if ((t.id === 'rf' || t.id === 'rt') && S.rErr) { S.rErr = ''; var r = document.getElementById('rerr'); if (r) r.textContent = ''; }
   });
   app.addEventListener('change', function (ev) {
+    var el = ev.target;
+    if (el.hasAttribute('data-group') || el.hasAttribute('data-block')) {
+      var row = S.uList[+el.getAttribute('data-i')], group = el.getAttribute('data-group');
+      if (group) row.groups = el.checked ? row.groups.concat(group) : row.groups.filter(function(k){ return k !== group; });
+      else row.blocked = el.checked;
+      S.uMsg = 'Изменения ещё не сохранены'; S.uMsgOk = false; render(); return;
+    }
     var tf = ev.target.getAttribute && ev.target.getAttribute('data-uf');
     if (tf === 'role') { S.uList[+ev.target.getAttribute('data-i')][tf] = ev.target.value; render(); return; }
     if (ev.target.id === 'grp') { S.grp = ev.target.value; S.q = ''; S.open = null; resetCard(); render(); }

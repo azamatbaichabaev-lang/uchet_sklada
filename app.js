@@ -158,17 +158,73 @@
     if (g.doc) return '№' + clean(o.num) + '_' + dFull(o.date) + '_' + q + u + (o.places ? '_' + o.places + 'мест' : '') + '.xlsx';
     return clean(c.name) + '_' + dFull(o.date) + '_' + q + u + '.xlsx';
   }
+  function dollarsInWords(cents) {
+    var n = Math.floor(Math.abs(cents)/100), parts = [];
+    var ones = 'ноль один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать'.split(' ');
+    var tens = '  двадцать тридцать сорок пятьдесят шестьдесят семьдесят восемьдесят девяносто'.split(' ');
+    var hundreds = ' сто двести триста четыреста пятьсот шестьсот семьсот восемьсот девятьсот'.split(' ');
+    var scales = [null,['тысяча','тысячи','тысяч'],['миллион','миллиона','миллионов'],['миллиард','миллиарда','миллиардов'],['триллион','триллиона','триллионов']];
+    for (var m=n,i=0;m;m=Math.floor(m/1000),i++) {
+      var k=m%1000, r=k%100, a=[];
+      if (!k) continue;
+      if (k>=100) a.push(hundreds[Math.floor(k/100)]);
+      if (r>=20) { a.push(tens[Math.floor(r/10)]); r%=10; }
+      if (r) a.push(i===1 && r<3 ? (r===1?'одна':'две') : ones[r]);
+      if (i) a.push(plural(k,scales[i]));
+      parts.unshift(a.join(' '));
+    }
+    var f=Math.abs(cents)%100;
+    var s=(cents<0?'минус ':'')+(parts.join(' ')||'ноль')+' '+plural(n,['доллар','доллара','долларов'])+' '+('0'+f).slice(-2)+' '+plural(f,['цент','цента','центов']);
+    return s.charAt(0).toUpperCase()+s.slice(1);
+  }
+
+  function invoiceBytes(g,c,o) {
+    // Шаблон содержит только стили Excel, без данных контрагентов.
+    var raw=atob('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');
+    var zip=XLSX.CFB.read(Uint8Array.from(raw,function(ch){return ch.charCodeAt(0);}),{type:'array'});
+    var sheet=XLSX.CFB.find(zip,'/xl/worksheets/sheet1.xml');
+    var styles=[0].concat(new TextDecoder().decode(new Uint8Array(sheet.content)).match(/ s="[0-9]+"/g).map(function(t){return +t.split('"')[1];}));
+    var rows=[], merges=[], cents=0, items=o.items||[], total=items.length+6;
+    function xml(s){return esc(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,'');}
+    function cell(col,value,style,formula,end) {
+      var num=rows.length+1, ref=col+num;
+      if (end) merges.push('<mergeCell ref="'+ref+':'+end+num+'"/>');
+      return '<c r="'+ref+'" s="'+styles[style]+'"'+(typeof value==='number'?'':' t="str"')+'>'+(formula?'<f>'+xml(formula)+'</f>':'')+'<v>'+xml(value)+'</v></c>';
+    }
+    function row(h,cells){rows.push('<row r="'+(rows.length+1)+'" ht="'+h+'" customHeight="1">'+cells+'</row>');}
+    var title=o.k==='ret'?'Накладная на возврат':g.doc?'Накладная на поставку':'Накладная на отгрузку';
+    var company=window.APP_CONFIG.COMPANY_NAME||'OWERBLACK';
+    var supplier=g.doc?c.name:company, buyer=g.doc?company:c.name;
+    row(32,cell('A',title+' № '+o.num+' от '+dFull(o.date),1,null,'F'));
+    row(23,cell('B','Поставщик:  '+supplier,2,null,'F'));
+    row(23,cell('B','Покупатель:  '+buyer,2,null,'F'));
+    row(23,cell('B','Склад:  '+(o.store||''),2,null,'C')+cell('D',o.places?'Мест: '+o.places:'',2,null,'F'));
+    row(29,['№ п/п','Наименование','Ед. изм.','Кол-во','Цена','Сумма'].map(function(v,i){return cell('ABCDEF'[i],v,3);}).join(''));
+    items.forEach(function(x,i){
+      var n=i+6, money=Math.round(r2(x.q*x.p)*100);
+      cents+=money;
+      row(Math.max(18,15*Math.ceil(x.n.length/32)),cell('A',i+1,4)+cell('B',x.n,5)+cell('C',x.u,4)+cell('D',x.q,4)+cell('E',x.p,6)+cell('F',money/100,6,'ROUND(D'+n+'*E'+n+',2)'));
+    });
+    row(21,cell('A','Итого',7,null,'E')+cell('F',cents/100,8,items.length?'ROUND(SUM(F6:F'+(total-1)+'),2)':'0'));
+    row(8,'');
+    var amount=(cents/100).toFixed(2);
+    var summary='Всего наименований: '+items.length+' на сумму ';
+    row(18,cell('A',summary+amount.replace('.',',')+' $',9,'"'+summary+'"&TEXT(F'+total+',"0.00")&" $"','F'));
+    var words=dollarsInWords(cents);
+    row(31,cell('A',words,9,'IF(F'+total+'='+amount+',"'+words+'","")','F'));
+    row(13,cell('A','прописью',10,null,'F'));
+    row(27,'');
+    row(16,cell('A','Отпустил',9)+cell('B','подпись',10)+cell('C','Получил',9)+cell('D','подпись',10,null,'F'));
+    var cols=[10,40,10,11,13,16].map(function(w,i){return '<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>';}).join('');
+    var main='<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView showGridLines="0" workbookViewId="0"/></sheetViews><cols>'+cols+'</cols><sheetData>'+rows.join('')+'</sheetData><mergeCells count="'+merges.length+'">'+merges.join('')+'</mergeCells><printOptions horizontalCentered="1"/><pageMargins left="0.35" right="0.35" top="0.45" bottom="0.45" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/></worksheet>';
+    sheet.content=new TextEncoder().encode(main);
+    sheet.size=sheet.content.length;
+    return new Uint8Array(XLSX.CFB.write(zip,{type:'array',fileType:'zip'}));
+  }
+
   function downloadExcel(g, c, o) {
     if (!window.XLSX) { alertBox('Excel ещё загружается, нажмите через секунду'); return Promise.resolve(false); }
-    var rows = [['Накладная'], ['Контрагент', c.name], ['Дата', dFull(o.date)], ['Документ', '№' + o.num]];
-    if (o.places) rows.push(['Мест', o.places]);
-    rows.push([]); rows.push(['Товар', 'Кол-во', 'Ед.', 'Цена, $', 'Сумма, $']);
-    var tq = 0, ts = 0;
-    (o.items || []).forEach(function (x) { var s = r2(x.q * x.p); ts += s; if (x.u === 'шт' || x.u === 'кг') tq += x.q; rows.push([x.n, x.q, x.u, x.p, s]); });
-    rows.push(['Итого', tq, '', '', r2(ts)]);
-    var ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = [{ wch: 26 }, { wch: 10 }, { wch: 6 }, { wch: 10 }, { wch: 12 }];
-    var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Накладная');
-    var bytes = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    var bytes = invoiceBytes(g,c,o);
     var blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     var name = fileName(g, c, o);
     if (claudeDl) {
